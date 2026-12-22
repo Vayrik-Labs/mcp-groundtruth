@@ -17,15 +17,28 @@ A false hint matters because some agent clients use these hints to decide
 what runs without asking the user. A tool that claims to be read-only, or
 safe to repeat, gets less scrutiny than one that doesn't.
 
-Try it in one line, with nothing to set up:
+Check any server in one line, with nothing to set up:
 
 ```bash
-uvx --from mcp-groundtruth mcpgt demo
+uvx --from mcp-groundtruth mcpgt scan -- npx -y @modelcontextprotocol/server-filesystem {state}
 ```
 
-It runs a bundled server that declares `idempotentHint: true`. Sequential
-calls agree, but concurrent calls create duplicates, and the harness shows
-the VIOLATION with its evidence.
+`scan` runs the server in a sandbox, calls every tool that claims to be
+read-only, and names what changed and what it tried to reach:
+
+```text
+VIOLATION: declares readOnlyHint: true, but changed state in 3 of 3 runs
+  get_note    modified notes.db
+
+Held: no state change in 3 runs
+  list_notes
+```
+
+That output is from this repository's [example server](https://github.com/vayrik-labs/mcp-groundtruth/tree/main/examples/notes),
+which has a deliberate bug. How it works and what "held" does not prove:
+[docs/scan.md](https://github.com/vayrik-labs/mcp-groundtruth/blob/main/docs/scan.md).
+To see a race condition behind `idempotentHint: true`, run
+`uvx --from mcp-groundtruth mcpgt demo`.
 
 The first real result: auditing the reference memory server found three
 tools whose hints undersold them (`idempotentHint: false` on tools that
@@ -180,7 +193,8 @@ pip install mcp-groundtruth                # install from PyPI
 uvx --from mcp-groundtruth mcpgt --help    # or run it without installing
 ```
 
-To test your own server, follow [Test your own MCP server](https://github.com/vayrik-labs/mcp-groundtruth/blob/main/docs/your-server.md),
+Start with `mcpgt scan -- <server command>`. To test every hint of your own
+server, with arguments that do real work, follow [Test your own MCP server](https://github.com/vayrik-labs/mcp-groundtruth/blob/main/docs/your-server.md),
 which walks a small example server from `mcpgt init` to a report and shows
 how to gate CI on it with this repository's GitHub Action.
 To run this repository's fixtures, use a checkout and
@@ -220,6 +234,7 @@ constraint. Sequential calls look idempotent. Concurrent calls both insert.
 
 | Command | Purpose |
 |---|---|
+| `mcpgt scan [--seed DIR] [--env K=V] [--tool NAME] [--runs N] [--json] [--fail-on-violation] -- <server command>` | Check any server's read-only claims, nothing to configure. |
 | `mcpgt demo` | Run a bundled example that shows a real violation, no setup needed. |
 | `mcpgt init <dir> [--name N] [--env K=V] [--force] [--no-sandbox] -- <server command>` | Start a server, list its tools, and write a starting `target.toml` with `TODO(mcpgt)` placeholders for everything only you can decide. |
 | `mcpgt verify-reset <fixture> [--json]` | Reset twice and confirm identical normalized state. |
@@ -541,8 +556,9 @@ about other servers or other versions of these.
   in other languages can be built with their own commands, but their
   toolchains are neither pinned nor recorded. Targets without a `[source]`
   run the command as given, and their provenance is the definition alone.
-- Tool arguments come from the definition. The harness does not generate
-  inputs; `mcpgt init` writes placeholders for you to fill in.
+- Tool arguments come from the definition; `mcpgt init` writes placeholders
+  for you to fill in. Only `mcpgt scan` generates them, from input schemas,
+  so its "held" is weaker than an audit's PASS.
 - On Linux, audit isolation blocks network but does not confine file
   writes; see [Auditing third-party servers](#auditing-third-party-servers).
 - Concurrent overlap for two-instance attempts uses a timing heuristic:
@@ -580,6 +596,7 @@ src/mcpgt/
   provenance.py  source, harness and capture provenance
   sources.py     pinned third-party sources: prepare and offline verification
   sandbox.py     network-free (and on macOS write-confined) server processes
+  scan.py        zero-config check of read-only claims
   cli.py         command line
 fixtures/        ground-truth servers
 targets/         audit targets (no expected verdicts)

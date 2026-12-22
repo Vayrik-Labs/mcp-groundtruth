@@ -1,4 +1,4 @@
-"""mcpgt command line: demo, init, verify-reset, prepare, run, report."""
+"""mcpgt command line: demo, scan, init, verify-reset, prepare, run, report."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pathlib import Path
 from mcpgt import __version__, scaffold
 from mcpgt import fixture as fixtures
 from mcpgt import report as reports
+from mcpgt import scan as scanning
 from mcpgt.runner import run_fixture, verify_reset
 from mcpgt.sandbox import IsolationUnavailable
 from mcpgt.sources import SourceError
@@ -37,6 +38,22 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("demo", help="run a bundled example that shows a real violation, no setup needed")
+
+    scan = sub.add_parser(
+        "scan",
+        help="check any server's read-only claims, nothing to configure",
+        usage="mcpgt scan [--seed DIR] [--env KEY=VALUE] [--tool NAME] [--runs N] [--json] [--fail-on-violation] "
+        "[--runs-dir DIR] -- SERVER COMMAND...",
+    )
+    scan.add_argument("--seed", type=Path, help="directory to start from, instead of a few sample files")
+    scan.add_argument(
+        "--env", action="append", default=[], metavar="KEY=VALUE", help="for the server; may use {state}; repeatable"
+    )
+    scan.add_argument("--tool", action="append", help="only this read-only tool; repeatable")
+    scan.add_argument("--runs", type=int, default=MIN_RUNS, help=f"independent runs per tool (min {MIN_RUNS})")
+    scan.add_argument("--json", action="store_true", help="print the scan result as JSON")
+    scan.add_argument("--fail-on-violation", action="store_true", help="exit 1 if a read-only claim is violated")
+    scan.add_argument("--runs-dir", type=Path, default=reports.RUNS_DIR, help="where the full report is written")
 
     vr = sub.add_parser("verify-reset", help="reset twice and confirm identical normalized state")
     vr.add_argument("fixture", help="fixture name under fixtures/, or a path to a fixture directory")
@@ -104,12 +121,14 @@ def main(argv: list[str] | None = None) -> int:
 
     argv = sys.argv[1:] if argv is None else list(argv)
     server_command: list[str] = []
-    if argv[:1] == ["init"] and "--" in argv:
+    if argv[:1] in (["init"], ["scan"]) and "--" in argv:
         split = argv.index("--")
         argv, server_command = argv[:split], argv[split + 1 :]
     args = parser.parse_args(argv)
     if args.command == "init":
         return _init(args, server_command)
+    if args.command == "scan":
+        return _scan(args, server_command)
     if args.command == "report":
         return _report(args)
     if args.command == "demo":
@@ -148,17 +167,74 @@ def _demo() -> int:
     return code
 
 
+def _env(items: list[str]) -> dict[str, str] | None:
+    env: dict[str, str] = {}
+    for item in items:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            print(f"error: --env needs KEY=VALUE, got {item!r}", file=sys.stderr)
+            return None
+        env[key] = value
+    return env
+
+
+def _scan(args: argparse.Namespace, server_command: list[str]) -> int:
+    if not server_command:
+        print("error: give the server command after --, e.g. mcpgt scan -- npx -y some-mcp-server", file=sys.stderr)
+        return EXIT_USAGE
+    env = _env(args.env)
+    if env is None:
+        return EXIT_USAGE
+    if args.runs < MIN_RUNS:
+        print(f"error: at least {MIN_RUNS} runs are required (got {args.runs})", file=sys.stderr)
+        return EXIT_USAGE
+    if args.seed is not None and not args.seed.is_dir():
+        print(f"error: --seed {args.seed} is not a directory", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        with tempfile.TemporaryDirectory(prefix="mcpgt-scan-") as tmp:
+            work = Path(tmp)
+            prepared = asyncio.run(scanning.prepare(server_command, work, env, args.seed, args.tool))
+            fx, info = prepared.fixture, prepared.found.server_info
+            name = " ".join(str(info[k]) for k in ("name", "version") if info.get(k)) or "unnamed server"
+            package = prepared.launcher.package
+            print(f"{name}" + (f"  ({package})" if package else ""), file=sys.stderr)
+            if not fx.tools:
+                print(
+                    f"none of its {len(prepared.found.tools)} tools"
+                    f"{' named with --tool' if args.tool else ''} declares readOnlyHint: true, so there is no "
+                    "read-only claim to check.\nTo test the other hints: mcpgt init my-server -- <server command>"
+                )
+                return EXIT_OK
+            sessions = args.runs * (1 + 2 * len(fx.tools))
+            seconds = round(sessions * prepared.start_seconds)
+            print(
+                f"checking {len(fx.tools)} read-only tools: {sessions} fresh starts, about {seconds} s",
+                file=sys.stderr,
+            )
+            run = asyncio.run(run_fixture(fx, work, runs=args.runs))
+            report = reports.build(run, derive(run), reports.new_run_id(fx), audit=True)
+    except (ValueError, scanning.ScanError, scaffold.InitError, IsolationUnavailable) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    report["scan"] = result = scanning.summarize(report, prepared, server_command)
+    path = reports.write(report, args.runs_dir)
+    if args.json:
+        print(json.dumps({**result, "report": str(path)}, indent=2))
+    else:
+        print(scanning.render(result, args.runs))
+        print(f"\nEvidence: {path}")
+    violated = any(t["outcome"] == Outcome.VIOLATION.value for t in result["tools"])
+    return EXIT_UNEXPECTED if violated and args.fail_on_violation else EXIT_OK
+
+
 def _init(args: argparse.Namespace, server_command: list[str]) -> int:
     if not server_command:
         print("error: give the server command after --, e.g. mcpgt init my-target -- python server.py", file=sys.stderr)
         return EXIT_USAGE
-    env: dict[str, str] = {}
-    for item in args.env:
-        key, sep, value = item.partition("=")
-        if not sep or not key:
-            print(f"error: --env needs KEY=VALUE, got {item!r}", file=sys.stderr)
-            return EXIT_USAGE
-        env[key] = value
+    env = _env(args.env)
+    if env is None:
+        return EXIT_USAGE
     target_dir: Path = args.dir
     if (target_dir / "target.toml").exists() and not args.force:
         print(f"error: {target_dir / 'target.toml'} already exists (use --force to overwrite)", file=sys.stderr)

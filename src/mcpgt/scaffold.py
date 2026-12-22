@@ -11,6 +11,7 @@ in, optional ones as comments.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -100,17 +101,21 @@ async def discover(
     env: Mapping[str, str],
     sandbox: bool = True,
     timeout: float = 30.0,
+    state_dir: Path | None = None,
+    writable: Sequence[Path] = (),
 ) -> Discovered:
-    """Start the server in an empty state directory and list its tools."""
-    with tempfile.TemporaryDirectory(prefix="mcpgt-init-") as tmp:
-        state_dir = Path(tmp) / "state"
-        state_dir.mkdir()
+    """Start the server and list its tools, in an empty temporary state
+    directory unless ``state_dir`` is given (it then keeps what startup wrote)."""
+    with contextlib.ExitStack() as stack:
+        if state_dir is None:
+            state_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="mcpgt-init-"))) / "state"
+            state_dir.mkdir()
         argv = [_expand(p, state_dir, target_dir) for p in command]
         full_env = {**server_env(state_dir), **{k: _expand(v, state_dir, target_dir) for k, v in env.items()}}
         mechanism = None
         if sandbox:
             mechanism = isolation().mechanism
-            argv = isolated(argv, state_dir)
+            argv = isolated(argv, state_dir, writable)
         try:
             client = await WireClient.start(argv, env=full_env, cwd=state_dir, timeout=timeout)
         except OSError as exc:

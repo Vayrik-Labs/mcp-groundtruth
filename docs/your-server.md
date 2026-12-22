@@ -10,6 +10,10 @@ what changed with what the tool's annotations promise (`readOnlyHint`,
 `destructiveHint`, `idempotentHint`). See [methodology.md](methodology.md)
 for the definitions.
 
+For a first look with nothing to write, run `mcpgt scan -- <server command>`
+([scan.md](https://github.com/vayrik-labs/mcp-groundtruth/blob/main/docs/scan.md)).
+This guide covers the full audit.
+
 ## What your server needs
 
 - It speaks MCP over **stdio**.
