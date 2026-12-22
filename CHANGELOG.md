@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+Check any MCP server in one line, with nothing to configure.
+
+### Added
+
+- `mcpgt scan -- <server command>`: runs a server in the sandbox, calls every
+  tool that declares `readOnlyHint: true` with arguments generated from its
+  input schema, and reports what changed in its state directory and home, and
+  what it tried to reach. `npx` and `uvx` commands are installed first,
+  without running install scripts. `--seed`, `--env`, `--tool`, `--runs`,
+  `--json` and `--fail-on-violation`. See `docs/scan.md`.
+
+### Changed
+
+- A tool declaring `readOnlyHint: true` that changes state in every run is now
+  a VIOLATION even if what it writes differs between runs, such as a
+  timestamp or a random id. It was INCONCLUSIVE (NONDETERMINISTIC). Control
+  sessions must still be stable. An audit that gates CI may newly fail.
+
 ## [0.6.0] - 2026-11-25
 
 ### Added
@@ -228,7 +248,8 @@ ground truth; does not test third-party servers.
 - Eleven ground-truth fixture servers and an end-to-end ground-truth test.
 - Methodology documentation.
 
-[Unreleased]: https://github.com/vayrik-labs/mcp-groundtruth/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/vayrik-labs/mcp-groundtruth/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/vayrik-labs/mcp-groundtruth/releases/tag/v0.7.0
 [0.6.0]: https://github.com/vayrik-labs/mcp-groundtruth/releases/tag/v0.6.0
 [0.5.0]: https://github.com/vayrik-labs/mcp-groundtruth/releases/tag/v0.5.0
 [0.4.0]: https://github.com/vayrik-labs/mcp-groundtruth/releases/tag/v0.4.0

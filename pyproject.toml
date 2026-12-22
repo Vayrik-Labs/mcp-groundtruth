@@ -1,6 +1,6 @@
 [project]
 name = "mcp-groundtruth"
-version = "0.6.0"
+version = "0.7.0"
 description = "Behavioral conformance harness for Model Context Protocol tool annotations."
 authors = [{ name = "Vayrik Labs" }]
 readme = "README.md"
