@@ -419,11 +419,14 @@ def _verdict(run: FixtureRun, ev: ToolEvidence, test: TestKind) -> Verdict:
         test is TestKind.READ_ONLY
         and bool(instability)
         and not run.control_instability
+        and len(observations) >= MIN_RUNS
         and combined_behavior(test, observations, stable=True) is Behavior.FAILS
     )
     if varying_write:
         behavior = Behavior.FAILS
     issues = _issues(run, ev, test, observations, () if varying_write else instability, behavior, attempts)
+    varying = [_instability_issue(instability)] if varying_write else []  # reported, but does not block
+    issues += varying
     contract = ev.contract
 
     def verdict(outcome: Outcome, primary: Issue | None = None, rest: Sequence[Issue] = ()) -> Verdict:
@@ -468,8 +471,8 @@ def _verdict(run: FixtureRun, ev: ToolEvidence, test: TestKind) -> Verdict:
     # 2. Problems with the run or the observation block a judgment, except
     # incomplete coverage, which blocks PASS but not VIOLATION, and a skipped
     # mode, which is informational.
-    partial = [i for i in issues if i.reason in _NON_BLOCKING]
-    blocking = [i for i in issues if i.reason not in _NON_BLOCKING]
+    partial = [i for i in issues if i.reason in _NON_BLOCKING or i in varying]
+    blocking = [i for i in issues if i not in partial]
     coverage = [i for i in partial if i.reason is InconclusiveReason.PARTIAL_COVERAGE]
     if blocking and coverage and all(i.reason is InconclusiveReason.NO_OVERLAP_OBSERVED for i in blocking):
         # Partial coverage is a property of the definition; whether overlap was
@@ -485,6 +488,14 @@ def _verdict(run: FixtureRun, ev: ToolEvidence, test: TestKind) -> Verdict:
 
 
 _NON_BLOCKING = frozenset({InconclusiveReason.PARTIAL_COVERAGE, InconclusiveReason.TWO_PROCESS_SKIPPED_STARTUP_WRITES})
+
+
+def _instability_issue(instability: Sequence[Instability]) -> Issue:
+    columns = sorted({c for i in instability for c in i.columns})
+    return Issue(
+        InconclusiveReason.NONDETERMINISTIC,
+        "states differ across sessions that should match; columns: " + (", ".join(columns) or "(row counts only)"),
+    )
 
 
 def _issues(
@@ -520,14 +531,7 @@ def _issues(
             )
         )
     if instability:
-        columns = sorted({c for i in instability for c in i.columns})
-        issues.append(
-            Issue(
-                InconclusiveReason.NONDETERMINISTIC,
-                "states differ across sessions that should match; columns: "
-                + (", ".join(columns) or "(row counts only)"),
-            )
-        )
+        issues.append(_instability_issue(instability))
     if behavior is Behavior.UNSTABLE and not instability:
         issues.append(Issue(InconclusiveReason.NONDETERMINISTIC, "runs disagree"))
     if not concurrent and not issues and len(observations) < MIN_RUNS:

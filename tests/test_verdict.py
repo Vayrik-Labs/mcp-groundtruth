@@ -443,6 +443,8 @@ def test_a_read_only_tool_that_writes_something_different_every_run_is_a_violati
     v = verdict_for(RO, ev)
     assert v.outcome is Outcome.VIOLATION
     assert v.instability  # what differed stays in the evidence
+    assert v.secondary_reasons == (IR.NONDETERMINISTIC,)
+    assert verdict_for(RO, claim(RO, effect=changed, once_instability=(UNSTABLE,), contract_instability=("x",))).reason
     # Not if the control sessions vary too, or if some run changed nothing.
     assert verdict_for(RO, ev, control_instability=(UNSTABLE,)).reason is IR.NONDETERMINISTIC
     mixed = claim(RO, effect=[*changed[:2], obs("control")], once_instability=(UNSTABLE,))
