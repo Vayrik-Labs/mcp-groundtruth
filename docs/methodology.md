@@ -400,7 +400,11 @@ The primary reason is the first rule that applies:
    sessions → `NONDETERMINISTIC`; sessions that should end in the same state
    did not (control sessions for read-only and destructive; once and twice
    sessions across runs) → `NONDETERMINISTIC`; fewer than 3 complete runs →
-   `NONDETERMINISTIC`.
+   `NONDETERMINISTIC`. One exception: a tool declaring `readOnlyHint: true`
+   that changed state in every run, against stable control sessions, is a
+   `VIOLATION` even if what it wrote differs between runs (a timestamp, a
+   random id). The claim is that nothing changes, so the varying content
+   does not weaken the evidence.
 3. What was observed: behavior fails in every run (concurrent test: in any
    attempt) → `VIOLATION`; only unclassified state bears on it →
    `UNCLASSIFIED_STATE`; concurrent test with no `in_flight_overlap` →

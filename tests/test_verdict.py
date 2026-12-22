@@ -435,3 +435,15 @@ def test_skipped_two_process_mode_is_its_own_secondary_reason():
     v = verdict_for(CO, raced)
     assert outcome(v) == (Outcome.VIOLATION, None)
     assert v.secondary_reasons == (IR.TWO_PROCESS_SKIPPED_STARTUP_WRITES,)
+
+
+def test_a_read_only_tool_that_writes_something_different_every_run_is_a_violation():
+    changed = [obs("control", added=[A])] * 3
+    ev = claim(RO, effect=changed, once_instability=(UNSTABLE,))
+    v = verdict_for(RO, ev)
+    assert v.outcome is Outcome.VIOLATION
+    assert v.instability  # what differed stays in the evidence
+    # Not if the control sessions vary too, or if some run changed nothing.
+    assert verdict_for(RO, ev, control_instability=(UNSTABLE,)).reason is IR.NONDETERMINISTIC
+    mixed = claim(RO, effect=[*changed[:2], obs("control")], once_instability=(UNSTABLE,))
+    assert verdict_for(RO, mixed).reason is IR.NONDETERMINISTIC

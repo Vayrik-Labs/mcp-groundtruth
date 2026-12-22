@@ -413,7 +413,17 @@ def _verdict(run: FixtureRun, ev: ToolEvidence, test: TestKind) -> Verdict:
         instability = tuple(ev.once_instability) + tuple(run.control_instability if control else ev.twice_instability)
         errors = tuple(ev.errors)
     behavior = combined_behavior(test, observations, stable=not instability)
-    issues = _issues(run, ev, test, observations, instability, behavior, attempts)
+    # "Modifies nothing" is false if every run changed state against a stable
+    # control, even when what was written (a timestamp, a random id) differs.
+    varying_write = (
+        test is TestKind.READ_ONLY
+        and bool(instability)
+        and not run.control_instability
+        and combined_behavior(test, observations, stable=True) is Behavior.FAILS
+    )
+    if varying_write:
+        behavior = Behavior.FAILS
+    issues = _issues(run, ev, test, observations, () if varying_write else instability, behavior, attempts)
     contract = ev.contract
 
     def verdict(outcome: Outcome, primary: Issue | None = None, rest: Sequence[Issue] = ()) -> Verdict:
